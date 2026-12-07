@@ -1,15 +1,16 @@
 require('dotenv').config({ path: ['.env.local', '.env'] });
 const express = require('express'), cors = require('cors'), path = require('path');
 const bcrypt = require('bcryptjs'), jwt = require('jsonwebtoken');
-const multer = require('multer'), XLSX = require('xlsx'), cron = require('node-cron');
+const multer = require('multer'), XLSX = require('xlsx');
 const admin = require('firebase-admin'), { makePool } = require('./db');
 
 const db = makePool(process.env.DATABASE_URL);
-if (process.env.GOOGLE_APPLICATION_CREDENTIALS) admin.initializeApp({ credential: admin.credential.applicationDefault() });
+if (process.env.FIREBASE_SERVICE_ACCOUNT) admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
+else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) admin.initializeApp({ credential: admin.credential.applicationDefault() });
 
 const app = express(), upload = multer({ storage: multer.memoryStorage() });
 app.use(cors(), express.json());
-app.use(express.static(path.join(__dirname, '../web')));
+app.use(express.static(path.join(__dirname, 'public')));
 
 const sign = u => jwt.sign({ id: u.id, admin: u.is_admin }, process.env.JWT_SECRET, { expiresIn: '30d' });
 const auth = (req, res, next) => {
@@ -107,15 +108,24 @@ app.post('/api/admin/motivations', auth, onlyAdmin, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// ---------- إشعار تحفيزي يومي حسب المادة الحالية (9 صباحاً بتوقيت القاهرة) ----------
-cron.schedule('0 9 * * *', () => wrap(async () => {
+// ---------- إشعار تحفيزي يومي حسب المادة الحالية ----------
+async function sendDaily() {
   const { rows: subs } = await db.query('SELECT DISTINCT current_subject s FROM students WHERE current_subject IS NOT NULL AND fcm_token IS NOT NULL');
+  let n = 0;
   for (const { s } of subs) {
     const { rows: [m] } = await db.query('SELECT text FROM motivations WHERE subject=$1 OR subject IS NULL ORDER BY (subject=$1) DESC, random() LIMIT 1', [s]);
     if (!m) continue;
     const { rows: t } = await db.query('SELECT fcm_token FROM students WHERE current_subject=$1 AND fcm_token IS NOT NULL', [s]);
     await push(t.map(x => x.fcm_token), `رحلتك في ${s}`, m.text);
+    n += t.length;
   }
-})({}, { status: () => ({ json() {} }) }), { timezone: 'Africa/Cairo' });
+  return n;
+}
+// تستدعيه Vercel Cron يومياً (الجدولة في vercel.json) مع Authorization: Bearer CRON_SECRET
+app.get('/api/cron/daily', wrap(async (req, res) => {
+  if (!process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) return res.status(401).json({ error: 'unauthorized' });
+  res.json({ sent: await sendDaily() });
+}));
 
-app.listen(process.env.PORT || 3000, () => console.log('المنسق API running'));
+if (require.main === module) app.listen(process.env.PORT || 3000, () => console.log('المنسق API running'));
+module.exports = app;

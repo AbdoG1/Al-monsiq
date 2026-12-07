@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>المنسق</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eaf0f5;--ink:#12233d;--mut:#5a6b82;--acc:#0e9a86;--card:#fff;--line:#d5dee8;--bad:#d4452f;--mid:#e0a21b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;line-height:1.7}
+main{max-width:640px;margin:0 auto;padding:20px 16px 90px}
+h1{font-size:34px;margin:8px 0 2px;letter-spacing:-.5px}
+.sub{color:var(--mut);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+input,select,button{font:inherit;width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);margin-bottom:10px;background:#fff;color:var(--ink)}
+button{background:var(--ink);color:#fff;border:0;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+nav{position:fixed;bottom:0;inset-inline:0;display:flex;gap:6px;background:#fff;border-top:1px solid var(--line);padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px))}
+nav button{margin:0;background:transparent;color:var(--mut);padding:10px 4px}
+nav button.on{background:var(--ink);color:#fff}
+.row{display:flex;align-items:center;gap:14px}
+.row b{flex:1}
+.ring{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px;background:conic-gradient(var(--c) calc(var(--p)*1%),var(--line) 0)}
+.ring span{background:#fff;width:48px;height:48px;border-radius:50%;display:grid;place-items:center}
+.term{color:var(--mut);font-weight:600;margin:18px 4px 8px}
+.err{color:var(--bad);min-height:24px}
+.hide{display:none}
+.day{font-weight:700;margin:16px 4px 6px}
+@media (prefers-reduced-motion:no-preference){.card{transition:transform .15s}.card:active{transform:scale(.99)}}
+</style>
+</head>
+<body>
+<main>
+ <h1>المنسق</h1>
+ <p class="sub" id="sub">نتيجتك وجدولك في مكان واحد</p>
+
+ <section id="auth">
+  <div class="card">
+   <input id="no" placeholder="رقم الجواز" inputmode="numeric" autocomplete="username">
+   <input id="nm" class="hide" placeholder="الاسم الكامل">
+   <select id="yr" class="hide"><option value="1">الفرقة الأولى</option><option value="2">الفرقة الثانية</option><option value="3">الفرقة الثالثة</option><option value="4">الفرقة الرابعة</option><option value="5">الفرقة الخامسة</option><option value="6">الفرقة السادسة</option></select>
+   <input id="pw" type="password" placeholder="كلمة المرور" autocomplete="current-password">
+   <div class="err" id="err" role="alert"></div>
+   <button id="go">دخول</button>
+   <button class="ghost" id="sw">ليس لديك حساب؟ أنشئ حساباً</button>
+  </div>
+ </section>
+
+ <section id="app" class="hide">
+  <div id="v-results"></div>
+  <div id="v-sched" class="hide"></div>
+  <div id="v-me" class="hide">
+   <div class="card">
+    <b id="who"></b>
+    <p class="sub">اكتب المادة التي تدرسها الآن لتصلك رسالة تحفيزية يومية عنها.</p>
+    <input id="cs" placeholder="مثال: التشريح">
+    <button id="save">حفظ المادة</button>
+    <button class="ghost" id="out">تسجيل الخروج</button>
+   </div>
+   <div class="card hide" id="adm">
+    <b>لوحة المشرف</b>
+    <p class="sub">ملف Excel أو CSV. أعمدة النتائج: student_no, subject, grade, max_grade, term</p>
+    <input type="file" id="fr"><button id="ur">رفع النتائج وإشعار الطلاب</button>
+    <p class="sub">أعمدة الجدول: year, day, start, end, subject, place</p>
+    <input type="file" id="fs"><button id="us">رفع الجدول</button>
+    <div class="err" id="am"></div>
+   </div>
+  </div>
+  <nav>
+   <button class="on" data-v="results">النتائج</button>
+   <button data-v="sched">الجدول</button>
+   <button data-v="me">حسابي</button>
+  </nav>
+ </section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let token=localStorage.getItem('t'),reg=false;
+async function api(path,opt={}){
+  const h={Authorization:'Bearer '+token};
+  if(opt.body&&!(opt.body instanceof FormData)){h['Content-Type']='application/json';opt.body=JSON.stringify(opt.body)}
+  const r=await fetch('/api'+path,{...opt,headers:h});
+  const d=await r.json();
+  if(!r.ok){if(r.status===401)logout();throw d.error||'خطأ'}
+  return d;
+}
+function logout(){localStorage.removeItem('t');token=null;show()}
+function show(){$('auth').classList.toggle('hide',!!token);$('app').classList.toggle('hide',!token);if(token)load()}
+
+$('sw').onclick=()=>{reg=!reg;['nm','yr'].forEach(i=>$(i).classList.toggle('hide',!reg));$('go').textContent=reg?'إنشاء الحساب':'دخول';$('sw').textContent=reg?'لديك حساب؟ سجّل الدخول':'ليس لديك حساب؟ أنشئ حساباً';$('err').textContent=''};
+$('go').onclick=async()=>{
+  try{
+    const body={student_no:$('no').value,password:$('pw').value};
+    if(reg){body.name=$('nm').value;body.year=+$('yr').value}
+    const d=await fetch('/api/'+(reg?'register':'login'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(async r=>{const j=await r.json();if(!r.ok)throw j.error;return j});
+    token=d.token;localStorage.setItem('t',token);show();
+  }catch(e){$('err').textContent=e}
+};
+$('out').onclick=logout;
+
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+  ['results','sched','me'].forEach(v=>$('v-'+v).classList.toggle('hide',v!==b.dataset.v));
+});
+
+const color=p=>p>=75?'var(--acc)':p>=50?'var(--mid)':'var(--bad)';
+async function load(){
+  const me=await api('/me');
+  $('who').textContent=me.name;$('cs').value=me.current_subject||'';$('adm').classList.toggle('hide',!me.is_admin);
+  const rs=await api('/results');
+  if(!rs.length){$('v-results').innerHTML='<div class="card">لم تظهر نتيجتك بعد. سيصلك إشعار فور نزولها.</div>'}
+  else{
+    let h='',t='';
+    for(const r of rs){
+      if(r.term!==t){t=r.term;h+=`<div class="term">${t}</div>`}
+      const p=Math.round(r.grade/r.max_grade*100);
+      h+=`<div class="card row"><b>${r.subject}</b><div class="ring" style="--p:${p};--c:${color(p)}"><span>${p}%</span></div><div>${r.grade}<small> / ${r.max_grade}</small></div></div>`;
+    }
+    $('v-results').innerHTML=h;
+  }
+  const sc=await api('/schedule');
+  if(!sc.length){$('v-sched').innerHTML='<div class="card">لم يُضَف جدول فرقتك بعد.</div>'}
+  else{
+    let h='',d='';
+    for(const s of sc){
+      if(s.day!==d){d=s.day;h+=`<div class="day">${d}</div>`}
+      h+=`<div class="card row"><b>${s.subject}</b><span>${s.start_time}${s.end_time?' - '+s.end_time:''}</span><span>${s.place||''}</span></div>`;
+    }
+    $('v-sched').innerHTML=h;
+  }
+}
+$('save').onclick=async()=>{await api('/me',{method:'PUT',body:{current_subject:$('cs').value}});$('save').textContent='تم الحفظ';setTimeout(()=>$('save').textContent='حفظ المادة',1500)};
+async function up(inp,path){
+  const f=$(inp).files[0];if(!f)return;
+  const fd=new FormData();fd.append('file',f);
+  try{const r=await api(path,{method:'POST',body:fd});$('am').style.color='var(--acc)';$('am').textContent='تم رفع '+r.imported+' سجل'}
+  catch(e){$('am').style.color='var(--bad)';$('am').textContent=e}
+}
+$('ur').onclick=()=>up('fr','/admin/results');
+$('us').onclick=()=>up('fs','/admin/schedule');
+show();
+</script>
+</body>
+</html>
