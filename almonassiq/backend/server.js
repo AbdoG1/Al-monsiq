@@ -61,7 +61,7 @@ app.post('/api/fcm', auth, wrap(async (req, res) => {
 // ---------- النتائج والجدول ----------
 app.get('/api/results', auth, wrap(async (req, res) => {
   const { rows } = await db.query(
-    `SELECT r.subject,r.grade,r.max_grade,r.term,r.published_at FROM results r
+    `SELECT r.subject,r.grade,r.max_grade,r.credits,r.term,r.published_at FROM results r
      JOIN students s ON s.student_no=r.student_no WHERE s.id=$1 ORDER BY r.term, r.subject`, [req.user.id]);
   res.json(rows);
 }));
@@ -72,7 +72,29 @@ app.get('/api/schedule', auth, wrap(async (req, res) => {
   res.json(rows);
 }));
 
-// ---------- المشرف: رفع ملف النتائج (الأعمدة: student_no, subject, grade, max_grade, term) ----------
+// ---------- مهام وملاحظات وامتحانات وحضور ----------
+const KINDS = ['task', 'note', 'exam', 'attendance'];
+const okData = d => d && typeof d === 'object' && JSON.stringify(d).length < 5000;
+app.get('/api/items', auth, wrap(async (req, res) => {
+  const { rows } = await db.query('SELECT id,kind,data FROM items WHERE student_id=$1 AND ($2::text IS NULL OR kind=$2) ORDER BY id', [req.user.id, req.query.kind || null]);
+  res.json(rows);
+}));
+app.post('/api/items', auth, wrap(async (req, res) => {
+  if (!KINDS.includes(req.body.kind) || !okData(req.body.data)) return res.status(400).json({ error: 'بيانات غير صحيحة' });
+  const { rows: [r] } = await db.query('INSERT INTO items(student_id,kind,data) VALUES($1,$2,$3) RETURNING id,kind,data', [req.user.id, req.body.kind, JSON.stringify(req.body.data)]);
+  res.json(r);
+}));
+app.put('/api/items/:id', auth, wrap(async (req, res) => {
+  if (!okData(req.body.data)) return res.status(400).json({ error: 'بيانات غير صحيحة' });
+  const { rowCount } = await db.query('UPDATE items SET data=$1 WHERE id=$2 AND student_id=$3', [JSON.stringify(req.body.data), +req.params.id, req.user.id]);
+  res.json({ ok: rowCount > 0 });
+}));
+app.delete('/api/items/:id', auth, wrap(async (req, res) => {
+  await db.query('DELETE FROM items WHERE id=$1 AND student_id=$2', [+req.params.id, req.user.id]);
+  res.json({ ok: true });
+}));
+
+// ---------- المشرف: رفع ملف النتائج (الأعمدة: student_no, subject, grade, max_grade, term, credits اختياري) ----------
 app.post('/api/admin/results', auth, onlyAdmin, upload.single('file'), wrap(async (req, res) => {
   const data = rows(req.file.buffer).filter(r => r.student_no && r.subject && r.grade !== undefined);
   const client = await db.connect();
@@ -80,9 +102,9 @@ app.post('/api/admin/results', auth, onlyAdmin, upload.single('file'), wrap(asyn
     await client.query('BEGIN');
     for (const r of data)
       await client.query(
-        `INSERT INTO results(student_no,subject,grade,max_grade,term) VALUES($1,$2,$3,$4,$5)
-         ON CONFLICT (student_no,subject,term) DO UPDATE SET grade=EXCLUDED.grade,max_grade=EXCLUDED.max_grade,published_at=now()`,
-        [String(r.student_no).trim(), r.subject, r.grade, r.max_grade || 100, r.term || 'الفصل الأول']);
+        `INSERT INTO results(student_no,subject,grade,max_grade,term,credits) VALUES($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (student_no,subject,term) DO UPDATE SET grade=EXCLUDED.grade,max_grade=EXCLUDED.max_grade,credits=EXCLUDED.credits,published_at=now()`,
+        [String(r.student_no).trim(), r.subject, r.grade, r.max_grade || 100, r.term || 'الفصل الأول', r.credits || 1]);
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
   const nos = [...new Set(data.map(r => String(r.student_no).trim()))];
